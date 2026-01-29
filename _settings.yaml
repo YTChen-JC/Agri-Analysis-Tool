@@ -2,7 +2,7 @@ report_title: "農藝試驗分析報告 (CRD/RCBD)"
 
 author_name: "admin"
 
-data_names: "f2RCBD.csv"
+data_names: "data.csv"
 
 params:
 factors: 

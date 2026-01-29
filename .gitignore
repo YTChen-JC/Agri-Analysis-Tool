@@ -13,3 +13,6 @@
 # --- 原始數據(不予上傳) ---
 /Rawdata/*
 !/Rawdata/.gitkeep
+
+# --- 原始程式(不予上傳) ---
+/RawCode/*

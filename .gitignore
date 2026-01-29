@@ -1,0 +1,15 @@
+# --- R 專案暫存與環境檔 ---
+.Rproj.user
+.Rhistory
+.RData
+.Ruserdata
+.quarto/
+/output_files/
+
+# --- 分析結果(不予上傳) ---
+/output/*
+!/output/.gitkeep
+
+# --- 原始數據(不予上傳) ---
+/Rawdata/*
+!/Rawdata/.gitkeep

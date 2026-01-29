@@ -1,0 +1,289 @@
+---
+title: "分析報告"
+date: last-modified
+format:
+  html:
+    embed-resources: true
+    toc: true
+    toc-title: 分析清單
+    toc_depth: 3
+    toc-expand: 2
+    fig-width: 10
+execute:
+  warning: false
+  message: false
+  echo: false
+---
+```{r}
+config <- yaml::read_yaml("_settings.yaml")
+```
+
+## **一、使用函數版本**
+
+```{r}
+#| label: setup
+#| echo: true
+source(file.path("Code", "functions_v0.1.R"))
+```
+
+## **二、設定內容**
+
+```{r}
+#| label: set analysis data
+
+# Mapping YAML parameters to local variables
+report_title <- fix.null(config$report_title)
+author_name  <- fix.null(config$author_name)
+data_name <- config$data_name
+factors <- unlist(config$factors)
+block <- fix.null(config$block)
+survey_var <- config$survey_var
+
+# Handle display labels for NULL blocks or multi-factor scenarios
+display_block <- ifelse(is.null(block), "無", block)
+display_factors <- paste(factors, collapse = ", ")
+display_vars <- paste(survey_var, collapse = ", ")
+
+# Construct summary data
+settings_df <- data.frame(
+  Item = c("報告標題", "執行人", "分析數據檔案", "試驗因子 (Factors)", "區集設定 (Block)", "調查變數 (Variables)"),
+  Content = c(report_title, author_name, data_name, display_factors, display_block, display_vars)
+)
+```
+
+```{r}
+settings_df |> 
+  gt() |> 
+  tab_options(
+    table.width = pct(100),
+    column_labels.hidden = TRUE,
+    table.font.size = px(16),
+    data_row.padding = px(5)
+  ) |> 
+  cols_width(Item ~ px(150)) |> 
+  tab_style(
+    style = cell_fill(color = "#f8f9fa"),
+    locations = cells_body(columns = Item)
+  ) |> 
+  tab_style(
+    style = cell_text(weight = "bold"),
+    locations = cells_body(columns = Item)
+  )
+```
+
+## **三、摘要統計**
+
+```{r}
+#| label: desc-stat
+#| results: asis
+
+# Load raw data from specified directory
+rawdata <- read.csv(file.path("Rawdata", data_name))
+
+# Data Pre-processing
+data_fix_na <- fix.na(rawdata)
+analysis_data <- change.class(data_fix_na, factor_cols = factors, num_cols = survey_var)
+
+# Calculate descriptive statistics
+desc_result <- 
+  stat.desc(analysis_data, 
+            treament_cols = factors, 
+            observation_cols = survey_var) |> 
+  bind_rows()
+
+tab_basic <- desc_result |> 
+  select(all_of(c(factors, "Mean", "SD", "SE", "CI95_L", "CI95_U", "N"))) |>
+  gt() |> 
+  style.my_gt("Table 1: 基礎統計摘要 (集中趨勢與離散)")
+print(tab_basic)
+
+tab_dist <- desc_result |> 
+  select(all_of(c(factors, "Min", "Max", "q25", "Median", "q75", "IQR"))) |>
+  gt() |> 
+  style.my_gt("Table 2: 數據分佈摘要 (分位數)")
+print(tab_dist)
+```
+
+## **四、常態性檢定**
+
+```{r}
+#| label: assumption-check
+#| results: asis
+
+# Set Sum-to-zero contrasts for ANOVA consistency (Type III SS requirement)
+options(contrasts = c("contr.sum", "contr.poly"))
+
+# Fit the Linear Model (LM) based on the experimental design
+formula_obj <- formula.anova(survey_var, factors, block)
+formula_mode <- lm(formula_obj, analysis_data)
+res_df <- data.frame(std_res = rstandard(formula_mode)) #standardized residuals
+
+# Shapiro-Wilk test
+sw_test <- shapiro.test(res_df$std_res)
+sw_df <- data.frame(
+    STAT = "Shapiro-Wilk test",
+    W = sw_test$statistic,
+    P_VALUE = sw_test$p.value
+  )
+tab_sw <- sw_df |>
+  gt()|>
+  style.my_gt("Shapiro-Wilk Normality Test") |>
+  cols_label(STAT = "Statistic", W = "w", P_VALUE = "p-value")
+print(tab_sw)
+
+# Q-Q Plot
+p_qq <- ggplot(res_df, aes(sample = std_res)) + 
+  stat_qq(color = "#000", alpha = 0.7) + 
+  stat_qq_line(color = "red", linewidth = 1) +
+  scale_x_continuous(limits = c(-3,3), breaks = seq(-3,3,1)) +
+  scale_y_continuous(limits = c(-3,3), breaks = seq(-3,3,1)) +
+  labs(title = paste(survey_var, "Normal Q-Q plot"),
+       x = "Theoretical quantiles", y = "Standardized residuals") +
+  theme_bw() +
+  style.my_ggplot() +
+  coord_fixed(ratio = 1)
+print(p_qq)
+```
+
+## **五、變方分析(Type III SS)**
+
+```{r}
+#| label: anova
+#| results: asis
+
+# Conduct ANOVA using Type III Sum of Squares (robust for unbalanced designs)
+anova_table <- Anova(formula_mode, type = 3)
+model_results <- list(model = formula_mode, anova = anova_table)
+
+# Append Significance codes based on p-values
+anova_df <- as.data.frame(anova_table)
+anova_df$SIGNIF <- case_when(
+  anova_df$`Pr(>F)` < 0.001 ~ "***",
+  anova_df$`Pr(>F)` < 0.01  ~ "**",
+  anova_df$`Pr(>F)` < 0.05  ~ "*",
+  TRUE              ~ ""
+  ) 
+
+# Render ANOVA table
+tab_anova <-  anova_df |>
+  rownames_to_column("Source") |>
+  gt() |>
+  style.my_gt(tab_title = "ANOVA", sub_title = survey_var) |>
+  cols_merge(
+    columns = c("Pr(>F)", "SIGNIF"),
+    pattern = "{1}{2}"
+  ) |>
+  cols_label(`Pr(>F)` = "Pr(>F)") |>
+  tab_source_note(
+    source_note = html("\\*p < 0.05, \\*\\*p < 0.01, \\*\\*\\*p < 0.001.")
+  ) |>
+  sub_missing()
+print(tab_anova)  
+```
+
+## **六、因子交互作用圖**
+
+```{r}
+#| label: interaction-plots
+#| results: asis
+
+# Case 1: Single factor
+if(length(factors) == 1){
+  cat("\n### (1) 單一因子分析不適用此流程。\n")
+}
+
+# Case 2: Two-way Interaction
+if(length(factors) == 2){
+  cat("\n### (1) 雙因子交互作用圖\n")
+  p_interaction <- 
+    ggplot(desc_result, 
+           aes(x = .data[[factors[1]]], 
+               y = Mean, 
+               color = .data[[factors[2]]], 
+               group = .data[[factors[2]]])
+           ) +
+    geom_line(size = 1.2) + 
+    geom_point(size = 3) +
+    theme_bw() + 
+    style.my_ggplot() +
+    theme(aspect.ratio = 1)
+  print(p_interaction)
+}
+
+# Case 3: Three-way Interaction (Facetted by the 3rd factor)
+if(length(factors) == 3){
+  cat("\n### (1) 三因子交互作用圖\n")
+  p_interaction <- 
+    ggplot(desc_result, 
+           aes(x = .data[[factors[1]]], 
+               y = Mean, 
+               color = .data[[factors[2]]], 
+               group = .data[[factors[2]]])
+           ) +
+    geom_line(size = 1.2) + 
+    geom_point(size = 3) +
+    theme_bw() + 
+    style.my_ggplot() +
+    theme(aspect.ratio = 1) +
+    facet_wrap(as.formula(paste("~", factors[3])), labeller = label_both) 
+  print(p_interaction)
+}
+```
+
+## **七、事後檢定(LSD test)**
+
+```{r}
+#| label: lsd test
+#| results: asis
+
+# Extract Model components for LSD testing
+formula_mode <- model_results$model
+anova_table  <- model_results$anova
+df_e <- anova_table["Residuals", "Df"]
+ms_e <- anova_table["Residuals", "Sum Sq"] / df_e
+
+# Part 1: Main Effects Comparisons
+  cat("\n### (1) 主效應分組比較\n")
+  for (f_name in factors) {
+    lsd_res <- LSD.test(formula_mode, f_name, DFerror = df_e, MSerror = ms_e)
+    main_name <- paste("Variable:", survey_var, "| Factor:", f_name)
+    tab_lsd_main <- lsd_res$groups |> 
+      rownames_to_column(f_name) |> 
+      gt() |> 
+      style.my_gt("LSD Main Effect", main_name) |>
+      cols_label(groups = "Group")
+    print(tab_lsd_main)
+  }
+  
+  # Part 2: 2-way Interaction Comparisons (All combinations)
+  if (length(factors) >= 2) {
+    cat("\n### (2) 雙因子交互作用\n")
+    comb2 <- combn(factors, 2, simplify = FALSE)
+    
+    for (pair in comb2) {
+      lsd_2way <- LSD.test(formula_mode, pair, DFerror = df_e, MSerror = ms_e)
+      inter_name <- paste("Interaction:",paste(pair, collapse = ":"))
+      
+      tab_lsd_2way <- lsd_2way$groups |> 
+        rownames_to_column("Combination") |> 
+        gt() |> 
+        style.my_gt("LSD 2-way Interaction", inter_name)|>
+        cols_label(groups = "Group")
+      print(tab_lsd_2way)
+    }
+  }
+  
+  # Part 3: 3-way Interaction Comparisons
+  if (length(factors) == 3) {
+    cat("\n### (3) 三因子交互作用\n")
+    lsd_3way <- LSD.test(formula_mode, factors, DFerror = df_e, MSerror = ms_e)
+    inter_name_3way <- paste("Full Combination:", paste(factors, collapse = ":"))
+    
+    tab_lsd_3way <- lsd_3way$groups |> 
+      rownames_to_column("All_Factors_Combination") |> 
+      gt() |>
+      style.my_gt("LSD 3-way Interaction", inter_name_3way) |>
+      cols_label(groups = "Group")
+    print(tab_lsd_3way)
+  }
+```
